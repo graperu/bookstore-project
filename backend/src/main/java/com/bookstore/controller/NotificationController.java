@@ -37,8 +37,8 @@ public class NotificationController {
     }
 
     @PutMapping("/{id}/read")
-    public ResponseEntity<Notification> markAsRead(@PathVariable Long id) {
-        return ResponseEntity.ok(notificationService.markAsRead(id));
+    public ResponseEntity<Notification> markAsRead(@PathVariable Long id, Authentication authentication) {
+        return ResponseEntity.ok(notificationService.markAsRead(id, authentication.getName()));
     }
 
     @PutMapping("/read-all")
