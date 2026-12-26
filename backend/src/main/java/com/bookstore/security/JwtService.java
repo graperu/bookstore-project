@@ -19,7 +19,7 @@ import java.util.function.Function;
 public class JwtService {
 
     // Khóa bí mật (phải được cấu hình an toàn trong thực tế)
-    @Value("${application.security.jwt.secret-key:404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}")
+    @Value("${JWT_SECRET}")
     private String secretKey;
 
     @Value("${application.security.jwt.expiration:86400000}") // 1 day

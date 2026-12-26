@@ -28,4 +28,7 @@ public class OtpStore {
     @Column(nullable = false)
     @Builder.Default
     private boolean used = false;
+
+    // Số lần nhập sai (để null được cho các dòng cũ trong DB)
+    private Integer attempts;
 }
