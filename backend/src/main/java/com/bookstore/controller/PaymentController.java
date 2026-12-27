@@ -32,7 +32,6 @@ public class PaymentController {
 
     @GetMapping("/create-url")
     public ResponseEntity<Map<String, String>> createPaymentUrl(
-            @RequestParam("amount") long amount,
             @RequestParam("orderId") String orderId,
             @RequestParam(value = "bankCode", required = false) String bankCode,
             HttpServletRequest request) {
@@ -40,7 +39,7 @@ public class PaymentController {
         String vnp_Version = "2.1.0";
         String vnp_Command = "pay";
         String orderType = "other";
-        long amountVND = amount * 100;
+        long amountVND = orderService.getPayableAmount(Long.parseLong(orderId)) * 100;
 
         String vnp_TxnRef = orderId + "_" + System.currentTimeMillis();
         String vnp_IpAddr = VNPayConfig.getIpAddress(request);
@@ -111,9 +110,9 @@ public class PaymentController {
 
     @GetMapping("/momo/create-url")
     public ResponseEntity<?> createMomoUrl(
-            @RequestParam("amount") long amount,
             @RequestParam("orderId") String orderIdStr) {
         try {
+            long amount = orderService.getPayableAmount(Long.parseLong(orderIdStr));
             String requestId = String.valueOf(System.currentTimeMillis());
             String orderId = orderIdStr + "_" + requestId;
             String orderInfo = "Thanh toan don hang " + orderIdStr;
@@ -174,9 +173,9 @@ public class PaymentController {
 
     @GetMapping("/zalopay/create-url")
     public ResponseEntity<Map<String, String>> createZaloPayUrl(
-            @RequestParam("amount") long amount,
             @RequestParam("orderId") String orderId) {
         try {
+            long amount = orderService.getPayableAmount(Long.parseLong(orderId));
             java.text.SimpleDateFormat zlpFormatter = new java.text.SimpleDateFormat("yyMMdd");
             zlpFormatter.setTimeZone(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
             String appTransId = zlpFormatter.format(new java.util.Date()) + "_" + orderId;
@@ -242,7 +241,8 @@ public class PaymentController {
             
             if (response.getBody() != null && response.getBody().get("return_code").toString().equals("1")) {
                 try {
-                    orderService.confirmVNPayPayment(orderId, true);
+                    orderService.confirmVNPayPayment(orderId, true,
+                            Long.parseLong(response.getBody().get("amount").toString()));
                 } catch (org.springframework.orm.ObjectOptimisticLockingFailureException e) {
                     // Ignore concurrent modification exception (already processed by another thread)
                 } catch (Exception e) {
@@ -255,7 +255,7 @@ public class PaymentController {
                 return ResponseEntity.ok(Map.of("status", "success", "message", "Payment success", "orderId", orderId));
             } else {
                 try {
-                    orderService.confirmVNPayPayment(orderId, false);
+                    orderService.confirmVNPayPayment(orderId, false, 0);
                 } catch (org.springframework.orm.ObjectOptimisticLockingFailureException e) {
                     // Ignore
                 } catch (Exception e) {
@@ -270,18 +270,6 @@ public class PaymentController {
         } catch (Exception e) {
             e.printStackTrace();
             return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
-        }
-    }
-
-    @PostMapping("/mock-return")
-    public ResponseEntity<?> mockReturn(@RequestBody Map<String, Object> payload) {
-        try {
-            Long orderId = Long.parseLong(payload.get("orderId").toString());
-            boolean success = (boolean) payload.get("success");
-            orderService.confirmVNPayPayment(orderId, success);
-            return ResponseEntity.ok(Map.of("status", "success"));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Map.of("status", "error"));
         }
     }
 
@@ -332,13 +320,14 @@ public class PaymentController {
                 if ("00".equals(vnp_ResponseCode)) {
                     // Payment success
                     try {
-                        orderService.confirmVNPayPayment(orderId, true);
+                        orderService.confirmVNPayPayment(orderId, true,
+                                Long.parseLong(request.getParameter("vnp_Amount")) / 100);
                     } catch (org.springframework.orm.ObjectOptimisticLockingFailureException e) {} catch (Exception e) { if (e.getCause() != null && e.getCause() instanceof org.hibernate.StaleObjectStateException) {} else { throw e; } }
                     return ResponseEntity.ok(Map.of("status", "success", "message", "Payment success", "orderId", orderId));
                 } else {
                     // Payment failed
                     try {
-                        orderService.confirmVNPayPayment(orderId, false);
+                        orderService.confirmVNPayPayment(orderId, false, 0);
                     } catch (org.springframework.orm.ObjectOptimisticLockingFailureException e) {} catch (Exception e) { if (e.getCause() != null && e.getCause() instanceof org.hibernate.StaleObjectStateException) {} else { throw e; } }
                     return ResponseEntity.badRequest().body(Map.of("status", "failed", "message", "Payment failed or cancelled"));
                 }
@@ -389,12 +378,12 @@ public class PaymentController {
 
                 if ("0".equals(resultCode)) {
                     try {
-                        orderService.confirmVNPayPayment(orderId, true);
+                        orderService.confirmVNPayPayment(orderId, true, Long.parseLong(amount));
                     } catch (org.springframework.orm.ObjectOptimisticLockingFailureException e) {} catch (Exception e) { if (e.getCause() != null && e.getCause() instanceof org.hibernate.StaleObjectStateException) {} else { throw e; } }
                     return ResponseEntity.ok(Map.of("status", "success", "message", "Payment success", "orderId", orderId));
                 } else {
                     try {
-                        orderService.confirmVNPayPayment(orderId, false);
+                        orderService.confirmVNPayPayment(orderId, false, 0);
                     } catch (org.springframework.orm.ObjectOptimisticLockingFailureException e) {} catch (Exception e) { if (e.getCause() != null && e.getCause() instanceof org.hibernate.StaleObjectStateException) {} else { throw e; } }
                     return ResponseEntity.badRequest().body(Map.of("status", "failed", "message", message));
                 }
@@ -446,11 +435,11 @@ public class PaymentController {
 
                 if ("0".equals(resultCode)) {
                     try {
-                        orderService.confirmVNPayPayment(orderId, true);
+                        orderService.confirmVNPayPayment(orderId, true, Long.parseLong(amount));
                     } catch (org.springframework.orm.ObjectOptimisticLockingFailureException e) {} catch (Exception e) { if (e.getCause() != null && e.getCause() instanceof org.hibernate.StaleObjectStateException) {} else { throw e; } }
                 } else {
                     try {
-                        orderService.confirmVNPayPayment(orderId, false);
+                        orderService.confirmVNPayPayment(orderId, false, 0);
                     } catch (org.springframework.orm.ObjectOptimisticLockingFailureException e) {} catch (Exception e) { if (e.getCause() != null && e.getCause() instanceof org.hibernate.StaleObjectStateException) {} else { throw e; } }
                 }
                 return ResponseEntity.ok().build();
