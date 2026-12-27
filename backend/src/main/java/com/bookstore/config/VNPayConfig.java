@@ -12,8 +12,8 @@ import java.util.Random;
 public class VNPayConfig {
     public static String vnp_PayUrl = "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html";
     public static String vnp_ReturnUrl = "http://localhost:5173/payment-result"; // Thay đổi nếu deploy
-    public static String vnp_TmnCode = "CGXZLS0Z"; // Thay bằng mã TMN của bạn
-    public static String secretKey = "XNBCJFAKAZQSGTARRLGCHVZWCIOIGSHN"; // Thay bằng Secret Key của bạn
+    public static String vnp_TmnCode = env("VNPAY_TMN_CODE");
+    public static String secretKey = env("VNPAY_HASH_SECRET");
     public static String vnp_ApiUrl = "https://sandbox.vnpayment.vn/merchant_webapi/api/transaction";
 
     public static String hmacSHA512(final String key, final String data) {
@@ -59,5 +59,11 @@ public class VNPayConfig {
             sb.append(chars.charAt(rnd.nextInt(chars.length())));
         }
         return sb.toString();
+    }
+
+    // Thiếu biến môi trường thì dùng giá trị ngẫu nhiên: mọi chữ ký đều sai, không bao giờ lọt
+    private static String env(String name) {
+        String value = System.getenv(name);
+        return value == null || value.isBlank() ? java.util.UUID.randomUUID().toString() : value;
     }
 }

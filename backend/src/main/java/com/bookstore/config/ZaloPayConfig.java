@@ -5,9 +5,9 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 
 public class ZaloPayConfig {
-    public static final String APP_ID = "2553";
-    public static final String KEY1 = "PcY4iZIKFCIdgZvA6ueMcMHHUbRLYjPL";
-    public static final String KEY2 = "kLtgPl8YESD1XcgX5IQOZIbdzVmWVPNI";
+    public static final String APP_ID = env("ZALOPAY_APP_ID");
+    public static final String KEY1 = env("ZALOPAY_KEY1");
+    public static final String KEY2 = env("ZALOPAY_KEY2");
     public static final String CREATE_ORDER_URL = "https://sb-openapi.zalopay.vn/v2/create";
     public static final String QUERY_ORDER_URL = "https://sb-openapi.zalopay.vn/v2/query";
     
@@ -30,5 +30,11 @@ public class ZaloPayConfig {
         } catch (Exception e) {
             throw new RuntimeException("Failed to calculate hmac-sha256", e);
         }
+    }
+
+    // Thiếu biến môi trường thì dùng giá trị ngẫu nhiên: mọi chữ ký đều sai, không bao giờ lọt
+    private static String env(String name) {
+        String value = System.getenv(name);
+        return value == null || value.isBlank() ? java.util.UUID.randomUUID().toString() : value;
     }
 }
