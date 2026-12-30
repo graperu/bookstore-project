@@ -78,6 +78,7 @@ public class AuthService {
         otpService.generateAndSendOtp(phone, email);
     }
 
+    @Transactional(noRollbackFor = InvalidOtpException.class)
     public AuthResponse register(RegisterRequest request) {
         if (userRepository.existsByEmail(request.getEmail())) {
             throw new RuntimeException("Email đã được sử dụng!");
@@ -86,22 +87,12 @@ public class AuthService {
             throw new RuntimeException("Số điện thoại đã được sử dụng!");
         }
         
-        if (request.getFirebaseToken() != null && !request.getFirebaseToken().isEmpty()) {
-            try {
-                FirebaseToken decodedToken = FirebaseAuth.getInstance().verifyIdToken(request.getFirebaseToken());
-                String verifiedPhone = (String) decodedToken.getClaims().get("phone_number");
-                
-                // Cập nhật lại số điện thoại chính thức từ Google (bỏ số 0 đầu, thay bằng +84)
-                request.setPhone(verifiedPhone);
-            } catch (Exception e) {
-                System.err.println("Firebase Token Error: " + e.getMessage());
-                throw new RuntimeException("Xác thực số điện thoại thất bại! Vui lòng thử lại.");
-            }
-        } else if (request.getOtp() != null) {
-            String verifyKey = (request.getEmail() != null && !request.getEmail().isEmpty()) ? request.getEmail() : request.getPhone();
-            if (!otpService.verifyOtp(verifyKey, request.getOtp())) {
-                throw new RuntimeException("Mã OTP không chính xác hoặc đã hết hạn!");
-            }
+        // Bắt buộc xác thực OTP gửi về email, không có nhánh bỏ qua
+        if (request.getEmail() == null || request.getEmail().isBlank()) {
+            throw new RuntimeException("Vui lòng nhập email!");
+        }
+        if (!otpService.verifyOtp(request.getEmail(), request.getOtp(), true)) {
+            throw new InvalidOtpException("Mã OTP không chính xác hoặc đã hết hạn!");
         }
 
         var user = User.builder()
@@ -141,18 +132,23 @@ public class AuthService {
     }
 
     public boolean verifyForgotOtp(String email, String otp) {
-        return otpService.verifyOtpForReset(email, otp);
+        // Chỉ kiểm tra, chưa đánh dấu đã dùng
+        return otpService.verifyOtp(email, otp, false);
     }
 
+    @Transactional(noRollbackFor = InvalidOtpException.class)
     public void resetPassword(com.bookstore.dto.ResetPasswordRequest request) {
-        if (!otpService.hasResetSession(request.getEmail())) {
-            throw new RuntimeException("Bạn chưa xác thực mã OTP hoặc phiên làm việc đã hết hạn!");
+        if (request.getNewPassword() == null || request.getNewPassword().isBlank()) {
+            throw new RuntimeException("Mật khẩu mới không được để trống!");
+        }
+        // Kiểm tra lại OTP ngay tại bước đổi mật khẩu
+        if (!otpService.verifyOtp(request.getEmail(), request.getOtp(), true)) {
+            throw new InvalidOtpException("Mã OTP không chính xác hoặc đã hết hạn!");
         }
         User user = userRepository.findByEmail(request.getEmail())
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy người dùng với Email này!"));
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         userRepository.save(user);
-        otpService.clearResetSession(request.getEmail());
     }
 
     public AuthResponse socialLogin(SocialLoginRequest request) {
@@ -163,16 +159,21 @@ public class AuthService {
             provider = AuthProvider.LOCAL;
         }
 
-        if (request.getToken() != null && !request.getToken().isEmpty()) {
-            try {
-                FirebaseToken decodedToken = FirebaseAuth.getInstance().verifyIdToken(request.getToken());
-                request.setEmail(decodedToken.getEmail());
-                if (decodedToken.getName() != null) request.setName(decodedToken.getName());
-                request.setProviderId(decodedToken.getUid());
-            } catch (Exception e) {
-                System.err.println("Lỗi xác thực Social Login Firebase: " + e.getMessage());
-                throw new RuntimeException("Xác thực đăng nhập thất bại!");
+        if (request.getToken() == null || request.getToken().isBlank()) {
+            throw new RuntimeException("Thiếu token đăng nhập!");
+        }
+        try {
+            FirebaseToken decodedToken = FirebaseAuth.getInstance().verifyIdToken(request.getToken());
+            if (decodedToken.getEmail() == null || !decodedToken.isEmailVerified()) {
+                throw new RuntimeException("Email chưa được xác thực");
             }
+            // Chỉ tin dữ liệu lấy từ token, không tin email client gửi lên
+            request.setEmail(decodedToken.getEmail());
+            if (decodedToken.getName() != null) request.setName(decodedToken.getName());
+            request.setProviderId(decodedToken.getUid());
+        } catch (Exception e) {
+            System.err.println("Lỗi xác thực Social Login Firebase: " + e.getMessage());
+            throw new RuntimeException("Xác thực đăng nhập thất bại!");
         }
 
         var userOpt = userRepository.findByEmail(request.getEmail());

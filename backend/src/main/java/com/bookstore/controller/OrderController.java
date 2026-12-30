@@ -35,8 +35,15 @@ public class OrderController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<Order> getOrderById(@PathVariable Long id) {
-        return ResponseEntity.ok(orderService.getOrderById(id));
+    public ResponseEntity<Order> getOrderById(Authentication authentication, @PathVariable Long id) {
+        Order order = orderService.getOrderById(id);
+        boolean isAdmin = authentication.getAuthorities().stream()
+                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
+        // Chỉ chủ đơn hoặc admin được xem
+        if (!isAdmin && !order.getUser().getUsername().equals(authentication.getName())) {
+            throw new org.springframework.security.access.AccessDeniedException("Bạn không có quyền xem đơn hàng này!");
+        }
+        return ResponseEntity.ok(order);
     }
 
     @PutMapping("/{id}/shipping")

@@ -25,28 +25,20 @@ public class DataSeeder implements CommandLineRunner {
 
     @Override
     public void run(String... args) throws Exception {
-        // 1. Seed User
-        if (userRepository.count() == 0) {
+
+        String adminEmail = System.getenv("ADMIN_EMAIL");
+        String adminPassword = System.getenv("ADMIN_PASSWORD");
+        if (userRepository.count() == 0 && adminEmail != null && adminPassword != null && !adminPassword.isBlank()) {
             User admin = User.builder()
-                    .username("admin@gmail.com")
-                    .password(passwordEncoder.encode("123456"))
-                    .email("admin@gmail.com")
+                    .username(adminEmail)
+                    .password(passwordEncoder.encode(adminPassword))
+                    .email(adminEmail)
                     .fullName("Quản trị viên")
                     .role(Role.ADMIN)
                     .build();
             userRepository.save(admin);
-
-            User user = User.builder()
-                    .username("user@gmail.com")
-                    .password(passwordEncoder.encode("123456"))
-                    .email("user@gmail.com")
-                    .fullName("Khách hàng")
-                    .role(Role.USER)
-                    .build();
-            userRepository.save(user);
         }
 
-        // 2. Seed Banners
         if (bannerRepository.count() == 0) {
             bannerRepository.saveAll(List.of(
                 Banner.builder()
