@@ -54,7 +54,8 @@ public class AdminRewardController {
     public ResponseEntity<?> deleteVoucher(@PathVariable Long id) {
         return rewardVoucherRepository.findById(id)
                 .map(voucher -> {
-                    rewardVoucherRepository.delete(voucher);
+                    voucher.setIsActive(false);
+                    rewardVoucherRepository.save(voucher);
                     return ResponseEntity.ok().build();
                 })
                 .orElse(ResponseEntity.notFound().build());
