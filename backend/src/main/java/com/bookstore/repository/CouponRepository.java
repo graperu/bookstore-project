@@ -11,4 +11,6 @@ import java.util.Optional;
 public interface CouponRepository extends JpaRepository<Coupon, Long> {
     Optional<Coupon> findByCodeIgnoreCaseAndIsActiveTrue(String code);
     List<Coupon> findByIsActiveTrue();
+
+    boolean existsByCodeIgnoreCase(String code);
 }

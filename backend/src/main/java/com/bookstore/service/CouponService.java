@@ -8,6 +8,8 @@ import com.bookstore.repository.OrderRepository;
 import com.bookstore.entity.User;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -144,6 +146,13 @@ public class CouponService {
     }
 
     public Coupon createCoupon(Coupon coupon) {
+        if (coupon.getCode() != null
+                && couponRepository.existsByCodeIgnoreCase(coupon.getCode())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Mã coupon đã tồn tại!"
+            );
+        }
         return couponRepository.save(coupon);
     }
 
