@@ -26,7 +26,30 @@ public class OrderService {
     private final PointTransactionRepository pointTransactionRepository;
     private final CouponRepository couponRepository;
 
-    private void updatePointsAndSpent(User user, double orderTotal, boolean isFirstOrder) {
+    private static final java.util.Set<String> PAYMENT_METHODS =
+            java.util.Set.of("COD", "VNPAY", "ATM", "VISA", "MOMO", "ZALOPAY", "SHOPEEPAY");
+
+    // Bảng phí ship phải khớp với Checkout.jsx
+    private void checkShippingFee(String address, double fee) {
+        String a = address == null ? "" : address;
+        java.util.Set<Double> allowed = a.contains("Hồ Chí Minh") ? java.util.Set.of(15000.0, 25000.0, 40000.0)
+                : (a.contains("Hà Nội") || a.contains("Đà Nẵng")) ? java.util.Set.of(30000.0, 45000.0)
+                : java.util.Set.of(35000.0, 50000.0);
+        if (!allowed.contains(fee)) {
+            throw new RuntimeException("Phí vận chuyển không hợp lệ!");
+        }
+    }
+
+    // Số tiền phải trả luôn lấy từ DB
+    public long getPayableAmount(Long orderId) {
+        Order order = getOrderById(orderId);
+        if (!"PENDING_PAYMENT".equals(order.getStatus())) {
+            throw new RuntimeException("Đơn hàng không ở trạng thái chờ thanh toán!");
+        }
+        return Math.round(order.getTotalAmount());
+    }
+
+    private int updatePointsAndSpent(User user, double orderTotal, boolean isFirstOrder) {
         if (user.getTotalSpent() == null) user.setTotalSpent(0.0);
         if (user.getYPoints() == null) user.setYPoints(0);
         if (user.getAccumulatedPoints() == null) user.setAccumulatedPoints(0);
@@ -81,8 +104,10 @@ public class OrderService {
                     .build();
             couponRepository.save(freeship);
         }
+        return earnedPoints;
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public Order createOrder(String username, OrderRequest request) {
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new RuntimeException("Tài khoản không tồn tại hoặc phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại!"));
@@ -95,6 +120,14 @@ public class OrderService {
 
         String initialStatus = "COD".equalsIgnoreCase(request.getPaymentMethod()) ? "PENDING" : "PENDING_PAYMENT";
 
+        checkShippingFee(request.getShippingAddress(), shippingFee);
+        if (request.getPaymentMethod() == null || !PAYMENT_METHODS.contains(request.getPaymentMethod())) {
+            throw new RuntimeException("Phương thức thanh toán không hợp lệ!");
+        }
+        if (request.getItems() == null || request.getItems().isEmpty()) {
+            throw new RuntimeException("Đơn hàng không có sản phẩm!");
+        }
+
         Order order = Order.builder()
                 .user(user)
                 .status(initialStatus)
@@ -106,21 +139,28 @@ public class OrderService {
                 .customerNote(request.getCustomerNote())
                 .shippingStatus(ShippingStatus.PENDING)
                 .createdAt(LocalDateTime.now())
+                .paymentRequestedAt(LocalDateTime.now())
                 .build();
 
         for (OrderRequest.OrderItemRequest itemReq : request.getItems()) {
-            Book book = bookRepository.findById(itemReq.getBookId())
+            Book book = bookRepository.findByIdForUpdate(itemReq.getBookId())
                     .orElseThrow(() -> new RuntimeException("Sách (ID: " + itemReq.getBookId() + ") không tồn tại hoặc đã ngừng kinh doanh. Vui lòng cập nhật lại giỏ hàng!"));
             
+            if (itemReq.getQuantity() == null || itemReq.getQuantity() <= 0) {
+                throw new RuntimeException("Số lượng sản phẩm không hợp lệ!");
+            }
+            // Giá lấy từ DB, bỏ qua giá client gửi lên
+            double price = book.getPrice().doubleValue();
+
             OrderItem orderItem = OrderItem.builder()
                     .order(order)
                     .book(book)
                     .quantity(itemReq.getQuantity())
-                    .price(itemReq.getPrice())
+                    .price(price)
                     .build();
             
             order.getItems().add(orderItem);
-            subtotal += itemReq.getPrice() * itemReq.getQuantity();
+            subtotal += price * itemReq.getQuantity();
             
             double oldP = book.getOldPrice() != null ? book.getOldPrice().doubleValue() : book.getPrice().doubleValue();
             totalOldPrice += oldP * itemReq.getQuantity();
@@ -261,8 +301,14 @@ public class OrderService {
         return savedOrder;
     }
 
-    public void confirmVNPayPayment(Long orderId, boolean success) {
+    @org.springframework.transaction.annotation.Transactional
+    public void confirmVNPayPayment(Long orderId, boolean success, long paidAmount) {
         Order order = orderRepository.findById(orderId).orElseThrow(() -> new RuntimeException("Order not found"));
+        if (success && "CANCELLED".equals(order.getStatus())) {
+            order.setStatus("REFUND_PENDING");
+            orderRepository.save(order);
+            return;
+        }
         if (!"PENDING_PAYMENT".equals(order.getStatus())) {
             return;
         }
@@ -270,6 +316,9 @@ public class OrderService {
         User user = order.getUser();
 
         if (success) {
+            if (paidAmount != Math.round(order.getTotalAmount())) {
+                throw new RuntimeException("Số tiền thanh toán không khớp đơn hàng " + orderId);
+            }
             order.setStatus("PENDING");
             orderRepository.save(order);
 
@@ -307,11 +356,20 @@ public class OrderService {
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy đơn hàng!"));
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public Order updateOrderShipping(Long orderId, String status, String shippingPartner, String trackingNumber) {
         Order order = getOrderById(orderId);
         boolean wasNotCompleted = !"COMPLETED".equals(order.getStatus());
 
         if (status != null) {
+            // Đơn đã kết thúc thì không được quay lại trạng thái giao hàng
+            if (java.util.Set.of("COMPLETED", "RETURNED", "REFUND_PENDING", "REFUNDED", "CANCELLED").contains(order.getStatus())) {
+                throw new RuntimeException("Đơn hàng đã kết thúc, không thể đổi trạng thái!");
+            }
+            if ("CANCELLED".equals(status)) {
+                cancelAndRelease(order);
+                return order;
+            }
             order.setShippingStatus(ShippingStatus.valueOf(status));
             // Đồng bộ trạng thái đơn hàng chung
             if (status.equals("DELIVERED")) {
@@ -333,6 +391,7 @@ public class OrderService {
         return orderRepository.save(order);
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public void confirmOrderReceived(Long orderId, String username) {
         Order order = getOrderById(orderId);
         if (!order.getUser().getUsername().equals(username)) {
@@ -342,16 +401,21 @@ public class OrderService {
             throw new RuntimeException("Đơn hàng đã được xác nhận hoàn thành!");
         }
 
+        if (!"SHIPPED".equals(order.getStatus()) || order.getShippingStatus() != ShippingStatus.DELIVERED) {
+            throw new RuntimeException("Chỉ xác nhận được đơn hàng đã giao!");
+        }
+
         order.setStatus("COMPLETED");
         
         // Update points
         User user = order.getUser();
         boolean isFirstOrder = orderRepository.findByUserOrderByCreatedAtDesc(user).size() <= 1;
-        updatePointsAndSpent(user, order.getTotalAmount(), isFirstOrder);
+        order.setPointsEarned(updatePointsAndSpent(user, order.getTotalAmount(), isFirstOrder));
 
         orderRepository.save(order);
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public void userCancelOrder(Long orderId, String username) {
         Order order = getOrderById(orderId);
         if (!order.getUser().getUsername().equals(username)) {
@@ -361,41 +425,45 @@ public class OrderService {
             throw new RuntimeException("Chỉ có thể huỷ đơn hàng khi người bán chưa xác nhận giao hàng!");
         }
 
-        if (!"COD".equalsIgnoreCase(order.getPaymentMethod()) && !"PENDING_PAYMENT".equals(order.getStatus())) {
-            // Paid online -> need refund
-            order.setStatus("REFUNDED"); // In a real app, this goes to REFUND_PENDING. Here we just set it to REFUNDED to indicate money returned.
-        } else {
-            order.setStatus("CANCELLED");
-        }
+        cancelAndRelease(order);
+    }
+
+    private void cancelAndRelease(Order order) {
+        boolean paidOnline = !"COD".equalsIgnoreCase(order.getPaymentMethod())
+                && !"PENDING_PAYMENT".equals(order.getStatus());
+        // Đã trả online thì chờ admin hoàn tiền, chưa ghi là đã hoàn
+        order.setStatus(paidOnline ? "REFUND_PENDING" : "CANCELLED");
         order.setShippingStatus(ShippingStatus.CANCELLED);
         orderRepository.save(order);
 
-        User user = order.getUser();
-
         // Hoàn điểm
         if (order.getPointsUsed() != null && order.getPointsUsed() > 0) {
-            user.setYPoints(user.getYPoints() + order.getPointsUsed());
-            userRepository.save(user);
-
-            PointTransaction pt = PointTransaction.builder()
-                    .user(user)
-                    .action("REFUND_ORDER")
-                    .description("Hoàn điểm do huỷ đơn hàng")
-                    .previousBalance(user.getYPoints() - order.getPointsUsed())
-                    .transactionValue(order.getPointsUsed())
-                    .newBalance(user.getYPoints())
-                    .createdAt(java.time.LocalDateTime.now())
-                    .build();
-            pointTransactionRepository.save(pt);
+            changePoints(order.getUser(), order.getPointsUsed(), "REFUND_ORDER", "Hoàn điểm do huỷ đơn hàng");
         }
 
         // Hoàn tồn kho
         for (com.bookstore.entity.OrderItem item : order.getItems()) {
-            com.bookstore.entity.Book book = item.getBook();
+            Book book = bookRepository.findByIdForUpdate(item.getBook().getId()).orElse(null);
+            if (book == null) continue;
             book.setStockQuantity(book.getStockQuantity() + item.getQuantity());
             book.setSalesCount(Math.max(0, (book.getSalesCount() == null ? 0 : book.getSalesCount()) - item.getQuantity()));
             bookRepository.save(book);
         }
+    }
+
+    private void changePoints(User user, int delta, String action, String description) {
+        int oldBalance = user.getYPoints() == null ? 0 : user.getYPoints();
+        user.setYPoints(oldBalance + delta);
+        userRepository.save(user);
+        pointTransactionRepository.save(PointTransaction.builder()
+                .user(user)
+                .action(action)
+                .description(description)
+                .previousBalance(oldBalance)
+                .transactionValue(delta)
+                .newBalance(oldBalance + delta)
+                .createdAt(LocalDateTime.now())
+                .build());
     }
 
     public void userReturnOrder(Long orderId, String username, ReturnRequest returnRequest) {
@@ -419,13 +487,32 @@ public class OrderService {
         orderRepository.save(order);
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public void adminApproveReturn(Long orderId) {
         Order order = getOrderById(orderId);
+        // Đơn huỷ sau khi đã trả tiền: chỉ xác nhận đã hoàn tiền
+        if ("REFUND_PENDING".equals(order.getStatus())) {
+            order.setStatus("REFUNDED");
+            orderRepository.save(order);
+            return;
+        }
         if (!"RETURNED".equals(order.getStatus())) {
             throw new RuntimeException("Chỉ có thể duyệt đơn hàng đang yêu cầu trả hàng!");
         }
         order.setStatus("REFUNDED");
         orderRepository.save(order);
+
+        User user = order.getUser();
+        if (order.getPointsUsed() != null && order.getPointsUsed() > 0) {
+            changePoints(user, order.getPointsUsed(), "REFUND_ORDER", "Hoàn điểm do trả hàng");
+        }
+        if (order.getPointsEarned() != null && order.getPointsEarned() > 0) {
+            int earned = order.getPointsEarned();
+            user.setAccumulatedPoints(Math.max(0, user.getAccumulatedPoints() - earned));
+            user.setTotalSpent(Math.max(0, user.getTotalSpent() - order.getTotalAmount()));
+            // Số dư được phép âm nếu khách đã tiêu mất điểm thưởng
+            changePoints(user, -earned, "REVOKE_RETURN", "Thu hồi điểm thưởng do trả hàng");
+        }
     }
 
     public void adminRejectReturn(Long orderId) {
@@ -445,6 +532,7 @@ public class OrderService {
         orderRepository.save(order);
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public Order updatePaymentMethod(Long orderId, String newMethod, String username) {
         Order order = getOrderById(orderId);
         if (!order.getUser().getUsername().equals(username)) {
@@ -452,6 +540,14 @@ public class OrderService {
         }
         if (!"PENDING_PAYMENT".equals(order.getStatus()) && !"PENDING".equals(order.getStatus())) {
             throw new RuntimeException("Không thể thay đổi phương thức thanh toán cho đơn hàng ở trạng thái này!");
+        }
+
+        if (!PAYMENT_METHODS.contains(newMethod)) {
+            throw new RuntimeException("Phương thức thanh toán không hợp lệ!");
+        }
+        // PENDING mà không phải COD nghĩa là đã trả online
+        if ("PENDING".equals(order.getStatus()) && !"COD".equalsIgnoreCase(order.getPaymentMethod())) {
+            throw new RuntimeException("Đơn hàng đã thanh toán, không thể đổi phương thức!");
         }
 
         order.setPaymentMethod(newMethod);
@@ -475,6 +571,7 @@ public class OrderService {
             }
         } else {
             order.setStatus("PENDING_PAYMENT");
+            order.setPaymentRequestedAt(LocalDateTime.now());
         }
 
         return orderRepository.save(order);
@@ -490,16 +587,13 @@ public class OrderService {
     public void deleteMultipleOrders(List<Long> ids) {
         orderRepository.deleteAllById(ids);
     }
+    // 30 phút: dài hơn hạn 15 phút của link VNPay
     @org.springframework.scheduling.annotation.Scheduled(fixedRate = 60000)
+    @org.springframework.transaction.annotation.Transactional
     public void cancelExpiredPendingPaymentOrders() {
-        java.time.LocalDateTime threshold = java.time.LocalDateTime.now().minusMinutes(15);
-        List<Order> expiredOrders = orderRepository.findByStatusAndCreatedAtBefore("PENDING_PAYMENT", threshold);
-        for (Order order : expiredOrders) {
-            try {
-                confirmVNPayPayment(order.getId(), false);
-            } catch (Exception e) {
-                // Ignore exception to continue cancelling other orders
-            }
-        }
+        LocalDateTime threshold = LocalDateTime.now().minusMinutes(30);
+        orderRepository.findByStatusAndCreatedAtBefore("PENDING_PAYMENT", threshold).stream()
+                .filter(o -> o.getPaymentRequestedAt() == null || o.getPaymentRequestedAt().isBefore(threshold))
+                .forEach(this::cancelAndRelease);
     }
 }

@@ -5,9 +5,9 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 
 public class MoMoConfig {
-    public static final String PARTNER_CODE = "MOMOBKUN20180529";
-    public static final String ACCESS_KEY = "klm05TvNBzhg7h7j";
-    public static final String SECRET_KEY = "at67qH6mk8w5Y1nAyMoYKMWACiEi2bsa";
+    public static final String PARTNER_CODE = env("MOMO_PARTNER_CODE");
+    public static final String ACCESS_KEY = env("MOMO_ACCESS_KEY");
+    public static final String SECRET_KEY = env("MOMO_SECRET_KEY");
     public static final String ENDPOINT = "https://test-payment.momo.vn/v2/gateway/api/create";
     public static final String RETURN_URL = "http://localhost:5173/payment-result";
     public static final String NOTIFY_URL = "http://localhost:8081/api/payment/momo-ipn";
@@ -30,5 +30,11 @@ public class MoMoConfig {
         } catch (Exception e) {
             throw new RuntimeException("Failed to calculate hmac-sha256", e);
         }
+    }
+
+    // Thiếu biến môi trường thì dùng giá trị ngẫu nhiên: mọi chữ ký đều sai, không bao giờ lọt
+    private static String env(String name) {
+        String value = System.getenv(name);
+        return value == null || value.isBlank() ? java.util.UUID.randomUUID().toString() : value;
     }
 }

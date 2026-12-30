@@ -13,6 +13,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 
 @Configuration
 @EnableWebSecurity
+@org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
 
@@ -32,6 +33,17 @@ public class SecurityConfig {
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/books/**").permitAll() // Xem sách thoải mái
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/categories/**").permitAll() // Xem danh mục thoải mái
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/banners/**").permitAll() // Xem banner thoải mái
+                // Thông báo: phần quản trị phải đặt TRƯỚC rule permitAll (rule khớp đầu tiên được áp dụng)
+                .requestMatchers("/api/notifications/admin/**").hasRole("ADMIN")
+                .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/notifications").hasRole("ADMIN")
+                .requestMatchers(org.springframework.http.HttpMethod.DELETE, "/api/notifications/**").hasRole("ADMIN")
+                // Coupon: chỉ admin được xem toàn bộ, tạo, sửa, xoá
+                .requestMatchers("/api/coupons/all").hasRole("ADMIN")
+                .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/coupons/**").hasRole("ADMIN")
+                .requestMatchers(org.springframework.http.HttpMethod.PUT, "/api/coupons/**").hasRole("ADMIN")
+                .requestMatchers(org.springframework.http.HttpMethod.DELETE, "/api/coupons/**").hasRole("ADMIN")
+                // Duyệt / từ chối trả hàng
+                .requestMatchers("/api/orders/*/return/approve", "/api/orders/*/return/reject").hasRole("ADMIN")
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/notifications/**").permitAll() // Xem thông báo thoải mái
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/settings/**").permitAll() // Xem cấu hình web
                 .requestMatchers("/api/payment/**").permitAll() // Cho phép callback từ cổng thanh toán

@@ -46,9 +46,16 @@ public class NotificationService {
         return notificationRepository.save(notification);
     }
 
-    public Notification markAsRead(Long id) {
+    public Notification markAsRead(Long id, String username) {
         Notification notification = notificationRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy thông báo!"));
+        // Thông báo riêng thì chỉ người nhận được đánh dấu đã đọc
+        if (notification.getUserId() != null) {
+            User user = userRepository.findByUsername(username).orElse(null);
+            if (user == null || !notification.getUserId().equals(user.getId())) {
+                throw new org.springframework.security.access.AccessDeniedException("Không có quyền với thông báo này!");
+            }
+        }
         notification.setIsRead(true);
         return notificationRepository.save(notification);
     }

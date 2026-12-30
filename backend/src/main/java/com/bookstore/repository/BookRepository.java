@@ -32,4 +32,10 @@ public interface BookRepository extends JpaRepository<Book, Long> {
            "OR LOWER(b.author) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
            "OR LOWER(b.category.name) LIKE LOWER(CONCAT('%', :keyword, '%'))")
     List<Book> searchBooksByKeyword(@Param("keyword") String keyword);
+
+    // Khoá dòng sách tới khi transaction kết thúc, tránh bán vượt tồn kho
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select b from Book b where b.id = :id")
+    java.util.Optional<com.bookstore.entity.Book> findByIdForUpdate(
+            @org.springframework.data.repository.query.Param("id") Long id);
 }

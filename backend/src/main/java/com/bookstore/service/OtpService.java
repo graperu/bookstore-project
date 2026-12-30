@@ -6,10 +6,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
-import java.util.Map;
+import java.security.SecureRandom;
 import java.util.Optional;
-import java.util.Random;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class OtpService {
@@ -20,17 +18,28 @@ public class OtpService {
     @Autowired
     private OtpStoreRepository otpStoreRepository;
 
-    // Session riêng cho quên mật khẩu (ngắn hạn, chỉ cần trong RAM)
-    private final Map<String, Boolean> resetPasswordSessions = new ConcurrentHashMap<>();
+    private static final int MAX_ATTEMPTS = 5;
+    private final SecureRandom random = new SecureRandom();
 
     public String generateAndSendOtp(String phone, String email) {
-        String otp = String.format("%06d", new Random().nextInt(999999));
+        String key = email != null && !email.isEmpty() ? email : phone;
+        if (key == null || key.isBlank()) {
+            throw new RuntimeException("Vui lòng nhập email!");
+        }
+        // Chờ 60 giây giữa 2 lần gửi, tránh spam và xin mã mới để dò tiếp
+        otpStoreRepository.findTopByEmailAndUsedFalseOrderByExpiresAtDesc(key.trim()).ifPresent(last -> {
+            if (last.getExpiresAt().isAfter(LocalDateTime.now().plusMinutes(4))) {
+                throw new RuntimeException("Vui lòng đợi 60 giây trước khi gửi lại mã!");
+            }
+        });
+
+        String otp = String.format("%06d", random.nextInt(1_000_000));
 
         System.out.println("OTP được tạo cho " + email + " (lưu vào DB, hạn 5 phút)");
 
         // Lưu OTP vào database với thời hạn 5 phút
         OtpStore store = OtpStore.builder()
-                .email(email != null && !email.isEmpty() ? email : phone)
+                .email(key.trim())
                 .otp(otp)
                 .expiresAt(LocalDateTime.now().plusMinutes(5))
                 .used(false)
@@ -49,56 +58,29 @@ public class OtpService {
         return otp;
     }
 
-    public boolean verifyOtp(String key, String otp) {
+    public boolean verifyOtp(String key, String otp, boolean consume) {
         if (key == null || otp == null) return false;
-        key = key.trim();
-        otp = otp.trim();
-
-        // Bypass test (có thể xóa sau khi production ổn định)
-        if ("123456".equals(otp)) {
-            return true;
-        }
 
         Optional<OtpStore> stored = otpStoreRepository
-                .findTopByEmailAndUsedFalseOrderByExpiresAtDesc(key);
-
-        if (stored.isEmpty()) {
-            System.err.println("Không tìm thấy OTP cho key: " + key);
-            return false;
-        }
+                .findTopByEmailAndUsedFalseOrderByExpiresAtDesc(key.trim());
+        if (stored.isEmpty()) return false;
 
         OtpStore otpStore = stored.get();
-
-        if (LocalDateTime.now().isAfter(otpStore.getExpiresAt())) {
-            System.err.println("OTP đã hết hạn cho key: " + key);
+        int attempts = otpStore.getAttempts() == null ? 0 : otpStore.getAttempts();
+        if (LocalDateTime.now().isAfter(otpStore.getExpiresAt()) || attempts >= MAX_ATTEMPTS) {
             return false;
         }
 
-        if (!otpStore.getOtp().equals(otp)) {
-            System.err.println("OTP không khớp cho key: " + key);
+        if (!otpStore.getOtp().equals(otp.trim())) {
+            otpStore.setAttempts(attempts + 1);
+            otpStoreRepository.save(otpStore);
             return false;
         }
 
-        // Đánh dấu đã dùng
-        otpStore.setUsed(true);
-        otpStoreRepository.save(otpStore);
+        if (consume) {
+            otpStore.setUsed(true);
+            otpStoreRepository.save(otpStore);
+        }
         return true;
-    }
-
-    // Dành riêng cho Quên mật khẩu
-    public boolean verifyOtpForReset(String email, String otp) {
-        boolean isValid = verifyOtp(email, otp);
-        if (isValid) {
-            resetPasswordSessions.put(email, true);
-        }
-        return isValid;
-    }
-
-    public boolean hasResetSession(String email) {
-        return resetPasswordSessions.getOrDefault(email, false);
-    }
-
-    public void clearResetSession(String email) {
-        resetPasswordSessions.remove(email);
     }
 }

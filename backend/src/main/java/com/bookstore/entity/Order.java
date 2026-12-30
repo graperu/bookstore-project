@@ -34,6 +34,12 @@ public class Order {
     @Column(nullable = false)
     private Double totalAmount;
 
+    // Điểm đã cộng cho đơn này, để thu hồi khi trả hàng
+    private Integer pointsEarned;
+
+    // Lần gần nhất chuyển sang chờ thanh toán
+    private java.time.LocalDateTime paymentRequestedAt;
+
     @Column(nullable = false)
     private String status; // PENDING, PROCESSING, COMPLETED, CANCELLED
 
