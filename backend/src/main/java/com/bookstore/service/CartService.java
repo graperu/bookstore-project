@@ -14,6 +14,8 @@ import org.springframework.stereotype.Service;
 import java.util.Optional;
 
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @RequiredArgsConstructor
@@ -36,6 +38,15 @@ public class CartService {
     }
 
     public Cart addToCart(String username, CartRequest request) {
+        if (request == null || request.getBookId() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Book ID không được để trống!"
+            );
+        }
+
+        validateQuantity(request.getQuantity());
+
         Cart cart = getCartByUser(username);
         Book book = bookRepository.findById(request.getBookId())
                 .orElseThrow(() -> new RuntimeException("Sách (ID: " + request.getBookId() + ") không tồn tại hoặc đã ngừng kinh doanh!"));
@@ -60,6 +71,15 @@ public class CartService {
     }
 
     public Cart updateCartItem(String username, Long bookId, CartRequest request) {
+        if (request == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Dữ liệu yêu cầu không hợp lệ!"
+            );
+        }
+
+        validateQuantity(request.getQuantity());
+
         Cart cart = getCartByUser(username);
         cart.getItems().stream()
                 .filter(item -> item.getBook().getId().equals(bookId))
@@ -79,5 +99,14 @@ public class CartService {
         Cart cart = getCartByUser(username);
         cart.getItems().clear();
         cartRepository.save(cart);
+    }
+
+    private void validateQuantity(Integer quantity) {
+        if (quantity == null || quantity <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Số lượng sách phải lớn hơn 0!"
+            );
+        }
     }
 }
